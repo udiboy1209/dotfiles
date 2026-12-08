@@ -21,7 +21,7 @@ function fzd {
     then
         echo none selected
     else
-        cd $dest
+        cd "$dest"
     fi
 }
 export fzd

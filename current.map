@@ -4,3 +4,5 @@ scripts/dotman : .local/bin/dotman
 term/wezterm.lua : .config/wezterm/wezterm.lua
 term/starship.toml : .config/starship.toml
 term/tmux.conf : .tmux.conf
+scripts/obsidian-daily-commit : .local/bin/obsidian-daily-commit
+scripts/obsidian-weekly-summary : .local/bin/obsidian-weekly-summary

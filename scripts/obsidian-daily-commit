@@ -1,0 +1,19 @@
+#!/bin/bash
+
+set -eou pipefail
+
+VAULT_DIR="$HOME/Documents/Notes/"
+cd "$VAULT_DIR"
+
+git add -A
+if git diff --cached --quiet; then
+  exit 0
+fi
+
+STAMP="$(date '+%Y-%m-%d %H:%M')"
+git commit -m "daily backup: $STAMP"
+
+# Enable once backups are proper
+# if git remote get-url origin >/dev/null 2>&1; then
+#   git push origin "$(git rev-parse --abbrev-ref HEAD)"
+# fi

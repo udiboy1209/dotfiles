@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+VAULT_DIR="$HOME/Documents/Notes"
+JOURNAL_DIR="$VAULT_DIR/Journal"
+
+# Earliest Monday week to summarize (prevents backfilling pre-automation history)
+MIN_WEEK_START="2026-11-30"
+
+mkdir -p "$JOURNAL_DIR"
+cd "$VAULT_DIR"
+
+# Find the earliest commit date in the repo (YYYY-MM-DD) without triggering SIGPIPE
+FIRST_COMMIT_DATE="$(git log --format=%cd --date=short | tail -n 1)"
+if [ -z "$FIRST_COMMIT_DATE" ]; then
+  echo "No commits found in repository."
+  exit 0
+fi
+
+# Determine Monday of the *current* week (YYYY-MM-DD) atomically
+TODAY="$(date +%Y-%m-%d)"
+DOW="$(date -d "$TODAY" +%u)"
+THIS_MONDAY="$(date -d "${TODAY} -$((DOW - 1)) days" +%Y-%m-%d)"
+
+# Start with the most recently completed whole week (Mon..Sun)
+WEEK_START="$(date -d "${THIS_MONDAY} - 7 days" +%Y-%m-%d)"
+
+while true; do
+  WEEK_SUNDAY="$(date -d "${WEEK_START} + 6 days" +%Y-%m-%d)"
+  WEEK_NEXT_MONDAY="$(date -d "${WEEK_START} + 7 days" +%Y-%m-%d)"
+
+  # Hard stop before the configured start week or earliest repo commit
+  if [[ "$WEEK_START" < "$MIN_WEEK_START" ]]; then
+    echo "Reached minimum start week (${MIN_WEEK_START}). Stopping."
+    break
+  fi
+  if [[ "$WEEK_SUNDAY" < "$FIRST_COMMIT_DATE" ]]; then
+    echo "Reached earliest repository commit (${FIRST_COMMIT_DATE}). Stopping."
+    break
+  fi
+
+  TARGET_FILE="$JOURNAL_DIR/week-${WEEK_START}.md"
+
+  # Stop condition: once we hit a week that already has a Weekly Summary, stop walking back
+  if [ -f "$TARGET_FILE" ] && grep -Eq '^### Weekly Summary[[:space:]]*$' "$TARGET_FILE"; then
+    echo "Found existing Weekly Summary in $TARGET_FILE. Caught up — stopping."
+    break
+  fi
+
+  echo "Processing week ${WEEK_START}..${WEEK_SUNDAY}..."
+
+  # Commit-by-commit changed files only (--name-status), excluding Journal/ and .obsidian/
+  COMMIT_FILES="$(git -c core.quotepath=false log \
+    --since="${WEEK_START} 00:00:00" \
+    --until="${WEEK_SUNDAY} 23:59:59" \
+    --name-status \
+    --pretty=format:"commit %h | %cd | %s" \
+    --date=iso \
+    -- . ':!Journal/' ':!.obsidian/')"
+
+  if [ -z "$COMMIT_FILES" ]; then
+    SUMMARY="No Git commits recorded for the week of ${WEEK_START}."
+  else
+    PROMPT=$(cat <<EOF
+Summarize my Obsidian vault changes for the week of Monday, ${WEEK_START} through Sunday, ${WEEK_SUNDAY}.
+
+Below is the commit-by-commit list of changed files for that week. Use your Bash tool to inspect diffs and commit details as needed—for example:
+- \`git show <hash> -- <path>\`
+- \`git show --stat <hash>\`
+- \`git diff <older_hash> <newer_hash> -- <path>\`
+- \`git log -p --since="${WEEK_START} 00:00:00" --until="${WEEK_SUNDAY} 23:59:59" -- <path>\`
+
+Tool rules:
+- Run ONLY plain \`git log\`, \`git diff\`, \`git show\`, or \`git status\` commands (no pipes, redirections, or shell chaining; use git flags like \`--stat\` or \`-- <path>\` to scope output).
+
+Content rules:
+- Focus on meaningful note additions, conceptual edits, project progress, and open tasks.
+- Capture added, renamed, or updated PDFs and images (e.g., under \`pdfs/\` or \`imgs/\`) by filename/context without running diffs on raw binary files.
+- Skip trivial whitespace/formatting-only changes.
+
+Output rules:
+- Output ONLY the Markdown body to be placed under a "### Weekly Summary" heading (do NOT include the "### Weekly Summary" heading itself or any YAML frontmatter).
+- Organize cleanly with concise bullet points under **Themes & Progress**, **Key Notes Updated / Created** (using \`[[WikiLinks]]\`), **PDFs & Media Added / Updated** (omit this section if none), and **Open Threads / Follow-ups**.
+
+## Commits & Changed Files
+${COMMIT_FILES}
+EOF
+)
+
+    # Restrict Claude to read-only git inspection commands; keep file writes in Bash
+    SUMMARY="$(printf '%s' "$PROMPT" | claude -p \
+      --model sonnet \
+      --tools "Bash" \
+      --permission-mode dontAsk \
+      --allowedTools "Bash(git log *),Bash(git diff *),Bash(git show *),Bash(git status),Bash(git status *)" \
+      --max-turns 25 \
+      --no-session-persistence \
+    )"
+
+    if [ -z "${SUMMARY//[[:space:]]/}" ]; then
+      echo "Error: Claude returned an empty summary for week ${WEEK_START}. Aborting without modifying $TARGET_FILE." >&2
+      exit 1
+    fi
+  fi
+
+  # Write (replicating Templates/weekly-note.md) or append the summary section without YAML frontmatter
+  if [ ! -s "$TARGET_FILE" ]; then
+    printf '### Tasks\n\n```tasks\n((done) AND (done on or after %s) AND (done before %s)) OR ((not done) AND (due on or after %s) AND (due before %s))\n```\n\n### Weekly Summary\n\n%s\n' \
+      "$WEEK_START" "$WEEK_NEXT_MONDAY" "$WEEK_START" "$WEEK_NEXT_MONDAY" "$SUMMARY" > "$TARGET_FILE"
+  else
+    if [ -n "$(tail -c 1 "$TARGET_FILE")" ]; then
+      printf '\n\n### Weekly Summary\n\n%s\n' "$SUMMARY" >> "$TARGET_FILE"
+    else
+      printf '\n### Weekly Summary\n\n%s\n' "$SUMMARY" >> "$TARGET_FILE"
+    fi
+  fi
+  echo "Wrote summary to $TARGET_FILE"
+
+  # Step backward one week
+  WEEK_START="$(date -d "${WEEK_START} - 7 days" +%Y-%m-%d)"
+done

@@ -43,7 +43,7 @@ while true; do
   TARGET_FILE="$JOURNAL_DIR/week-${WEEK_START}.md"
 
   # Stop condition: once we hit a week that already has a Weekly Summary, stop walking back
-  if [ -f "$TARGET_FILE" ] && grep -Eq '^### Weekly Summary[[:space:]]*$' "$TARGET_FILE"; then
+  if [ -f "$TARGET_FILE" ] && grep -Eq '^#{2,3} Weekly Summary[[:space:]]*$' "$TARGET_FILE"; then
     echo "Found existing Weekly Summary in $TARGET_FILE. Caught up — stopping."
     break
   fi
@@ -77,11 +77,13 @@ Tool rules:
 Content rules:
 - Focus on meaningful note additions, conceptual edits, project progress, and open tasks.
 - Capture added, renamed, or updated PDFs and images (e.g., under \`pdfs/\` or \`imgs/\`) by filename/context without running diffs on raw binary files.
-- Skip trivial whitespace/formatting-only changes.
+- Skip trivial whitespace/formatting-only changes and do not mention Journal notes.
 
 Output rules:
-- Output ONLY the Markdown body to be placed under a "### Weekly Summary" heading (do NOT include the "### Weekly Summary" heading itself or any YAML frontmatter).
-- Organize cleanly with concise bullet points under **Themes & Progress**, **Key Notes Updated / Created** (using \`[[WikiLinks]]\`), **PDFs & Media Added / Updated** (omit this section if none), and **Open Threads / Follow-ups**.
+- Output ONLY the Markdown body to be placed under a "## Weekly Summary" heading (do NOT include the "## Weekly Summary" heading itself or any YAML frontmatter).
+- Group all updates for a given workstream/project together under a single \`### <Stream>\` heading—keep progress, inline \`[[WikiLinks]]\`, added/updated PDFs/media, and open follow-ups together within each stream instead of splitting them into separate sections.
+- Use \`#### <Sub-topic>\` headings for distinct sub-projects, companies, or efforts within a stream. Do NOT use \`**bold**\` text as section headers or deeply nested lists for structure.
+- Be terse and scannable: use short bullet fragments instead of full prose, aim for 1–3 concise bullets per sub-topic, and cut filler or repetitive details.
 
 ## Commits & Changed Files
 ${COMMIT_FILES}
@@ -106,13 +108,13 @@ EOF
 
   # Write (replicating Templates/weekly-note.md) or append the summary section without YAML frontmatter
   if [ ! -s "$TARGET_FILE" ]; then
-    printf '### Tasks\n\n```tasks\n((done) AND (done on or after %s) AND (done before %s)) OR ((not done) AND (due on or after %s) AND (due before %s))\n```\n\n### Weekly Summary\n\n%s\n' \
+    printf '### Tasks\n\n```tasks\n((done) AND (done on or after %s) AND (done before %s)) OR ((not done) AND (due on or after %s) AND (due before %s))\n```\n\n## Weekly Summary\n\n%s\n' \
       "$WEEK_START" "$WEEK_NEXT_MONDAY" "$WEEK_START" "$WEEK_NEXT_MONDAY" "$SUMMARY" > "$TARGET_FILE"
   else
     if [ -n "$(tail -c 1 "$TARGET_FILE")" ]; then
-      printf '\n\n### Weekly Summary\n\n%s\n' "$SUMMARY" >> "$TARGET_FILE"
+      printf '\n\n## Weekly Summary\n\n%s\n' "$SUMMARY" >> "$TARGET_FILE"
     else
-      printf '\n### Weekly Summary\n\n%s\n' "$SUMMARY" >> "$TARGET_FILE"
+      printf '\n## Weekly Summary\n\n%s\n' "$SUMMARY" >> "$TARGET_FILE"
     fi
   fi
   echo "Wrote summary to $TARGET_FILE"
